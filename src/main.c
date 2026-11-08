@@ -50,7 +50,13 @@ int main() {
 	printf("Waiting for a client to connect...\n");
 	client_addr_len = sizeof(client_addr);
 	
-	accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+	int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+	if(client_fd == -1) {
+	    printf("Cannot connect to socket\n");
+		return 1;
+	}
+	const char* response = "+PONG\r\n";
+	send(client_fd, response, strlen(response), 0);
 	printf("Client connected\n");
 	
 	close(server_fd);
