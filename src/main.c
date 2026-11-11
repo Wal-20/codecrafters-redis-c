@@ -1,60 +1,74 @@
 #include <errno.h>
 #include <netinet/in.h>
-#include <netinet/ip.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-void parse_buffer(char* buffer, int client_fd) {
-    char* toCompare = "PING";
-    int currIdx = 0;
-    int comparing = 0;
-    ssize_t bytes_read = recv(client_fd, buffer, sizeof(buffer), 0);
-    const char *response = "+PONG\r\n";
-    
-    if(bytes_read <= 0) return;
-    buffer[bytes_read] = '\0';
-    
-    for(ssize_t i = 0; i < bytes_read; ++i) {
-        if(buffer[i] == toCompare[currIdx]) {
-           if(currIdx == 0) comparing = 1;
-           if(comparing) currIdx++;
-           if(currIdx == 3) {
-               send(client_fd, response, strlen(response), 0);
-               comparing = 0;
-               currIdx = 0;
-           }
-        }
-        else {
-            comparing = 0;
-            currIdx = 0;
-        }
-    }
+#define NUM_THREADS 10
+
+int handle_input(char *buffer, int client_fd, int bytes_to_read) {
+  memset(buffer, 0, 1024);
+  const char *response = "+PONG\r\n";
+
+  ssize_t bytes_read = recv(client_fd, buffer, bytes_to_read, 0);
+
+  if (bytes_read <= 0)
+    return 0;
+
+  buffer[bytes_to_read] = '\0';
+  send(client_fd, response, strlen(response), 0);
+  return 1;
 }
 
-int main() {
-  // Disable output buffering
-  setbuf(stdout, NULL);
-  setbuf(stderr, NULL);
+int server_fd;
 
-  printf("Logs from your program will appear here!\n");
-
-  int server_fd, client_addr_len;
+void *handle_conn(void *arg) {
+  long thread_id = (long)arg;
   struct sockaddr_in client_addr;
+  socklen_t client_addr_len = sizeof(client_addr);
 
-  server_fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (server_fd == -1) {
-    printf("Socket creation failed: %s...\n", strerror(errno));
-    return 1;
+  while (1) {
+    int client_fd =
+        accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
+
+    if (client_fd == -1) {
+      printf("[Thread %ld] Accept failed: %s\n", thread_id, strerror(errno));
+      break;
+    }
+
+    printf("[Thread %ld] Accepted a new client connection on FD %d\n",
+           thread_id, client_fd);
+
+    char buffer[1024];
+    while (1) {
+      int status = handle_input(buffer, client_fd, 1023);
+      if (status <= 0) {
+        printf("[Thread %ld] Client on FD %d disconnected.\n", thread_id,
+               client_fd);
+        break;
+      }
+    }
+    close(client_fd);
   }
 
-  // Since the tester restarts your program quite often, setting SO_REUSEADDR
-  // ensures that we don't run into 'Address already in use' errors
+  pthread_exit(NULL);
+}
+
+int init_server_socket() {
+  server_fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (server_fd == -1) {
+    printf("Socket creation failed: %s\n", strerror(errno));
+    return -1;
+  }
+
   int reuse = 1;
-  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
-    printf("SO_REUSEADDR failed: %s \n", strerror(errno));
-    return 1;
+  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) <
+      0) {
+    printf("SO_REUSEADDR failed: %s\n", strerror(errno));
+    close(server_fd);
+    return -1;
   }
 
   struct sockaddr_in serv_addr = {
@@ -64,39 +78,51 @@ int main() {
   };
 
   if (bind(server_fd, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) != 0) {
-    printf("Bind failed: %s \n", strerror(errno));
-    return 1;
+    printf("Bind failed: %s\n", strerror(errno));
+    close(server_fd);
+    return -1;
   }
 
-  int connection_backlog = 5;
+  int connection_backlog = 10;
   if (listen(server_fd, connection_backlog) != 0) {
-    printf("Listen failed: %s \n", strerror(errno));
-    return 1;
+    printf("Listen failed: %s\n", strerror(errno));
+    close(server_fd);
+    return -1;
   }
 
-  printf("Waiting for a client to connect...\n");
-  client_addr_len = sizeof(client_addr);
-
-  int client_fd = accept(server_fd, (struct sockaddr *)&client_addr,
-                         (socklen_t *)&client_addr_len);
-
-  if (client_fd == -1) {
-    printf("Cannot connect to socket\n");
-    return 1;
-  }
-  
-  char buffer[1024];
-  while (1) {
-      // parse_buffer(buffer, client_fd);
-      ssize_t bytes_read = recv(client_fd, buffer, sizeof(buffer), 0);
-      const char *response = "+PONG\r\n";
-      if(bytes_read <= 0) break;
-      send(client_fd, response, strlen(response), 0);
-  }
-
-  close(server_fd);
-  close(client_fd);
-
+  printf("Server successfully listening on port 6379...\n");
   return 0;
 }
 
+int init_threads() {
+  pthread_t threads[NUM_THREADS];
+  int result;
+
+  for (long i = 0; i < NUM_THREADS; i++) {
+    result = pthread_create(&threads[i], NULL, handle_conn, (void *)i);
+    if (result != 0) {
+      printf("Error creating thread %ld. Code: %d\n", i, result);
+      return 1;
+    }
+  }
+
+  for (int i = 0; i < NUM_THREADS; i++) {
+    pthread_join(threads[i], NULL);
+  }
+  return 0;
+}
+
+int main() {
+  setbuf(stdout, NULL);
+  setbuf(stderr, NULL);
+
+  printf("Logs from your program will appear here!\n");
+
+  if (init_server_socket() != 0) {
+    return 1;
+  }
+  init_threads();
+
+  close(server_fd);
+  return 0;
+}
