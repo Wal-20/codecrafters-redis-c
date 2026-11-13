@@ -19,7 +19,7 @@ int handle_input(char *buffer, int client_fd, int buffer_size) {
   if (bytes_read <= 0)
     return 0;
 
-  buffer[buffer_size] = '\0';
+  buffer[bytes_read] = '\0';
   char *output = parse_resp(buffer, buffer_size);
   printf("OUTPUT: %s\n", output);
   send(client_fd, output, strlen(output), 0);

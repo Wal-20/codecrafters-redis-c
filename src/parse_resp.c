@@ -109,20 +109,20 @@ int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
     req->arg_count++;
   }
   if (req->cmd == PING && req->arg_count == 0) {
-    *output = "+PONG\r\n";
+    *output = strdup("+PONG\r\n");
   } else if (req->cmd == ECHO && req->arg_count == 1) {
     char *arg = req->args[req->arg_count - 1];
     printf("ARG: %s\n", arg);
     int to_append_buf_size =
-        snprintf(NULL, 0, "$%zu\\r\\n%s\\r\\n", strlen(arg), arg);
+        snprintf(NULL, 0, "$%zu\r\n%s\r\n", strlen(arg), arg);
     if (to_append_buf_size < 0)
       return -1;
 
-    output = malloc(to_append_buf_size + 1);
-    if (output == NULL) {
+    *output = malloc(to_append_buf_size + 1);
+    if (*output == NULL) {
       return -1;
     }
-    snprintf(*output, to_append_buf_size + 1, "$%zu\\r\\n%s\\r\\n", strlen(arg),
+    snprintf(*output, to_append_buf_size + 1, "$%zu\r\n%s\r\n", strlen(arg),
              arg);
   }
 
