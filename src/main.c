@@ -1,3 +1,4 @@
+#include "hashmap/hashmap.h"
 #include "parse_resp.h"
 #include <errno.h>
 #include <netinet/in.h>
@@ -127,7 +128,6 @@ int main() {
     return 1;
   }
   init_threads();
-
   close(server_fd);
   return 0;
 }

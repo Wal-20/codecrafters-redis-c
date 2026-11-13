@@ -3,7 +3,7 @@
 
 enum resp_datatype { STR, ERR, INT, BULK_STR, ARR, NULL_BYTE, BOOL, DOUBLE };
 
-enum resp_command { PING, ECHO, UNKNOWN };
+enum resp_command { PING, ECHO, SET, GET, UNKNOWN };
 
 typedef struct {
   enum resp_command cmd;

@@ -1,7 +1,10 @@
 #include "parse_resp.h"
+#include "hashmap/hashmap.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define NULL_BULK_STR "$-1\r\n"
 
 enum resp_datatype parse_resp_datatype(char byte) {
   switch (byte) {
@@ -47,6 +50,10 @@ enum resp_command parse_resp_command(const char *str) {
     return PING;
   } else if (strcasecmp(str, "ECHO") == 0) {
     return ECHO;
+  } else if (strcasecmp(str, "SET") == 0) {
+    return SET;
+  } else if (strcasecmp(str, "GET") == 0) {
+    return GET;
   }
   return UNKNOWN;
 }
@@ -71,6 +78,20 @@ int skip_crlf(const char *buffer, int buf_size, int currIdx) {
   return currIdx;
 }
 
+char *encode_resp_bulkstr(char *inp, char **output) {
+  int to_append_buf_size =
+      snprintf(NULL, 0, "$%zu\r\n%s\r\n", strlen(inp), inp);
+  if (to_append_buf_size < 0)
+    return NULL;
+
+  *output = malloc(to_append_buf_size + 1);
+  if (*output == NULL) {
+    return NULL;
+  }
+  snprintf(*output, to_append_buf_size + 1, "$%zu\r\n%s\r\n", strlen(inp), inp);
+  return *output;
+}
+
 int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
                        resp_request *req, char **output) {
   int len = parse_int(buffer, buf_size, &currIdx);
@@ -93,6 +114,7 @@ int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
   currIdx = skip_crlf(buffer, buf_size, currIdx);
 
   enum resp_command cmd = parse_resp_command(inp);
+  printf("INP: %s\n", inp);
   if (cmd != UNKNOWN && req->cmd == UNKNOWN) {
     free_resp_request(req);
     req->cmd = cmd;
@@ -110,22 +132,28 @@ int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
   }
   if (req->cmd == PING && req->arg_count == 0) {
     *output = strdup("+PONG\r\n");
+
   } else if (req->cmd == ECHO && req->arg_count == 1) {
     char *arg = req->args[req->arg_count - 1];
-    printf("ARG: %s\n", arg);
-    int to_append_buf_size =
-        snprintf(NULL, 0, "$%zu\r\n%s\r\n", strlen(arg), arg);
-    if (to_append_buf_size < 0)
+    *output = encode_resp_bulkstr(arg, output);
+    if (*output == NULL)
       return -1;
 
-    *output = malloc(to_append_buf_size + 1);
-    if (*output == NULL) {
-      return -1;
+  } else if (req->cmd == SET && req->arg_count == 2) {
+    kv_set(req->args[0], req->args[1]);
+    *output = strdup("+OK\r\n");
+
+  } else if (req->cmd == GET && req->arg_count == 1) {
+    char *v = kv_get(req->args[0]);
+    if (v == NULL) {
+      *output = strdup(NULL_BULK_STR);
+    } else {
+      encode_resp_bulkstr(v, output);
+      free(v);
     }
-    snprintf(*output, to_append_buf_size + 1, "$%zu\r\n%s\r\n", strlen(arg),
-             arg);
+    if (*output == NULL)
+      return -1;
   }
-
   return currIdx;
 }
 
@@ -175,18 +203,4 @@ char *parse_resp(const char *buffer, int buf_size) {
 
   free_resp_request(&req);
   return output;
-  // remember to free output
 }
-
-// *2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n. -> $3\r\nhey\r\n
-// *1\r\n$4\r\nPING\r\n -> +PONG\r\n;
-// Requests always have one command
-//
-/*
- *
-[your_program] INPUT: *2
-[your_program] $4
-[your_program] ECHO
-[your_program] $6
-[your_program] banana
- * */
