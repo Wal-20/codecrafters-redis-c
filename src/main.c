@@ -1,4 +1,3 @@
-#include "hashmap/hashmap.h"
 #include "parse_resp.h"
 #include <errno.h>
 #include <netinet/in.h>

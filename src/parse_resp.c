@@ -3,8 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <time.h>
 
 #define NULL_BULK_STR "$-1\r\n"
+#define KEY_DELIM "\x1F"
 
 enum resp_datatype parse_resp_datatype(char byte) {
   switch (byte) {
@@ -78,18 +81,41 @@ int skip_crlf(const char *buffer, int buf_size, int currIdx) {
   return currIdx;
 }
 
-char *encode_resp_bulkstr(char *inp, char **output) {
+// Returns the absolute expiry (Unix ms) for "PX|EX <ttl>", or -1 on error.
+long long parse_expiry_ms(const char *ttl_format, const char *ttl) {
+  // PX is ms | EX is second
+  // strcasecmp returns 0 if the strings match (ignoring case)
+  int is_ms = strcasecmp(ttl_format, "PX") == 0;
+  int is_second = strcasecmp(ttl_format, "EX") == 0;
+  if (!is_second && !is_ms) {
+    return -1;
+  }
+
+  char *end;
+  long long ttl_val = strtoll(ttl, &end, 10);
+  if (end == ttl || *end != '\0' || ttl_val <= 0) {
+    return -1;
+  }
+
+  // use ms internally so PX keeps its precision
+  long long now_ms = kv_now_ms();
+  if (now_ms < 0) {
+    return -1;
+  }
+  return now_ms + (is_ms ? ttl_val : ttl_val * 1000);
+}
+
+void encode_resp_bulkstr(char *inp, char **output) {
   int to_append_buf_size =
       snprintf(NULL, 0, "$%zu\r\n%s\r\n", strlen(inp), inp);
   if (to_append_buf_size < 0)
-    return NULL;
+    *output = NULL;
 
   *output = malloc(to_append_buf_size + 1);
   if (*output == NULL) {
-    return NULL;
+    *output = NULL;
   }
   snprintf(*output, to_append_buf_size + 1, "$%zu\r\n%s\r\n", strlen(inp), inp);
-  return *output;
 }
 
 int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
@@ -130,30 +156,6 @@ int parse_resp_bulkstr(const char *buffer, int buf_size, int currIdx,
     req->args[req->arg_count] = inp;
     req->arg_count++;
   }
-  if (req->cmd == PING && req->arg_count == 0) {
-    *output = strdup("+PONG\r\n");
-
-  } else if (req->cmd == ECHO && req->arg_count == 1) {
-    char *arg = req->args[req->arg_count - 1];
-    *output = encode_resp_bulkstr(arg, output);
-    if (*output == NULL)
-      return -1;
-
-  } else if (req->cmd == SET && req->arg_count == 2) {
-    kv_set(req->args[0], req->args[1]);
-    *output = strdup("+OK\r\n");
-
-  } else if (req->cmd == GET && req->arg_count == 1) {
-    char *v = kv_get(req->args[0]);
-    if (v == NULL) {
-      *output = strdup(NULL_BULK_STR);
-    } else {
-      encode_resp_bulkstr(v, output);
-      free(v);
-    }
-    if (*output == NULL)
-      return -1;
-  }
   return currIdx;
 }
 
@@ -175,6 +177,47 @@ int parse_resp_array(const char *buffer, int buf_size, int currIdx,
         return -1;
       }
     }
+  }
+  if (req->cmd == PING && req->arg_count == 0) {
+    *output = strdup("+PONG\r\n");
+
+  } else if (req->cmd == ECHO && req->arg_count == 1) {
+    char *arg = req->args[req->arg_count - 1];
+    encode_resp_bulkstr(arg, output);
+    if (*output == NULL)
+      return -1;
+
+  } else if (req->cmd == SET) {
+
+    if (req->arg_count < 2) {
+      *output = strdup("-ERR not enough arguments\r\n");
+    } else if (req->arg_count == 2) {
+      kv_set(req->args[0], req->args[1], 0);
+      *output = strdup("+OK\r\n");
+    } else if (req->arg_count >= 4) {
+      // should be a forloop to determine what the actual args are
+      long long expiry_ms = parse_expiry_ms(req->args[2], req->args[3]);
+      if (expiry_ms < 0) {
+        *output = strdup("-ERR syntax error\r\n");
+      } else {
+        kv_set(req->args[0], req->args[1], expiry_ms);
+        *output = strdup("+OK\r\n");
+      }
+    }
+  } else if (req->cmd == GET && req->arg_count == 1) {
+    char *k = req->args[0];
+    char *v = kv_get(k);
+    if (v == NULL) {
+      // can be null if k is expired also
+      *output = strdup(NULL_BULK_STR);
+    } else {
+      // kv_get returns a copy of the value, in it strdup mallocs a copy, so we
+      // free it here
+      encode_resp_bulkstr(v, output);
+      free(v);
+    }
+    if (*output == NULL)
+      return -1;
   }
   return currIdx;
 }
