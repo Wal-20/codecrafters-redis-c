@@ -1,4 +1,4 @@
-#include "parse_resp.h"
+#include "parse-resp/parse_resp.h"
 #include <errno.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -7,7 +7,6 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
 #define NUM_THREADS 10
 
 int handle_input(char *buffer, int client_fd, int buffer_size) {
@@ -16,8 +15,7 @@ int handle_input(char *buffer, int client_fd, int buffer_size) {
   // when client disconnects, OS sends disconnect signal recieved in recv, and
   // sets bytes_read to 0
   ssize_t bytes_read = recv(client_fd, buffer, buffer_size, 0);
-  if (bytes_read <= 0)
-    return 0;
+  if (bytes_read <= 0) return 0;
 
   buffer[bytes_read] = '\0';
   char *output = parse_resp(buffer, buffer_size);
@@ -35,17 +33,12 @@ void *handle_conn(void *arg) {
   socklen_t client_addr_len = sizeof(client_addr);
 
   while (1) {
-    int client_fd =
-        accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
-
+    int client_fd = accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
     if (client_fd == -1) {
       printf("[Thread %ld] Accept failed: %s\n", thread_id, strerror(errno));
       break;
     }
-
-    printf("[Thread %ld] Accepted a new client connection on FD %d\n",
-           thread_id, client_fd);
-
+    printf("[Thread %ld] Accepted a new client connection on FD %d\n", thread_id, client_fd);
     char buffer[1024];
     while (1) {
       int status = handle_input(buffer, client_fd, 1023);

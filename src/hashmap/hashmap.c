@@ -1,4 +1,5 @@
 #include "hashmap.h"
+#include "../parse-resp/parse_resp.h"
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,7 @@ static unsigned long hash(const char *s) {
   return h % NUM_BUCKETS;
 }
 
+// Absolute timestamp in ms
 long long kv_now_ms(void) {
   struct timespec ts;
   if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
@@ -39,7 +41,7 @@ static int check_expired(long long expiry_ms) {
   }
   long long now = kv_now_ms();
   if (now < 0) {
-    return 0; // clock error: keep the key rather than lose data
+    return 0;
   }
   return now >= expiry_ms;
 }
@@ -54,7 +56,7 @@ static void remove_entry(entry **link) {
 }
 
 // Separate chaining
-void kv_set(const char *key, const char *value, long long expiry_ms) {
+void kv_set(const char *key, const char *value, set_cmd_argv set_argv) {
   unsigned long idx = hash(key);
   pthread_mutex_lock(&lock);
 
@@ -64,7 +66,7 @@ void kv_set(const char *key, const char *value, long long expiry_ms) {
       if (copy) {
         free(e->value);
         e->value = copy;
-        e->expiry_ms = expiry_ms;
+        e->expiry_ms = set_argv.expiry_ms_timestamp;
       }
       pthread_mutex_unlock(&lock);
       return;
@@ -75,7 +77,7 @@ void kv_set(const char *key, const char *value, long long expiry_ms) {
   if (e) {
     e->key = strdup(key);
     e->value = strdup(value);
-    e->expiry_ms = expiry_ms;
+    e->expiry_ms = set_argv.expiry_ms_timestamp;
     e->next = buckets[idx];
     buckets[idx] = e;
   }
