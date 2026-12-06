@@ -80,13 +80,9 @@ int skip_crlf(const char *buffer, int buf_size, int currIdx) {
 
 void encode_resp_bulkstr(char *inp, char **output) {
   int to_append_buf_size = snprintf(NULL, 0, "$%zu\r\n%s\r\n", strlen(inp), inp);
-  if (to_append_buf_size < 0)
-    *output = NULL;
+  if (to_append_buf_size < 0) output = NULL;
 
   *output = malloc(to_append_buf_size + 1);
-  if (*output == NULL) {
-    *output = NULL;
-  }
   snprintf(*output, to_append_buf_size + 1, "$%zu\r\n%s\r\n", strlen(inp), inp);
 }
 
@@ -163,8 +159,12 @@ int parse_resp_array(const char *buffer, int buf_size, int currIdx, resp_request
         *output = strdup(set_argv.error);
     }
     else {
-        kv_set(req->args[0], req->args[1], set_argv);
-        *output = strdup("+OK\r\n");
+        char* v = kv_set(req->args[0], req->args[1], set_argv);
+        if(v != NULL && set_argv.get) {
+            encode_resp_bulkstr(v, output);
+            free(v);
+        }
+        else *output = strdup("+OK\r\n");
     }
   } else if (req->cmd == GET && req->arg_count == 1) {
     char *k = req->args[0];

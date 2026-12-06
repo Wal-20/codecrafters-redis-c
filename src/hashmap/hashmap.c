@@ -10,7 +10,7 @@
 typedef struct entry {
   char *key;
   char *value;
-  long long expiry_ms; // absolute Unix timestamp in ms, 0 = never expires
+  long long expiry_ms_timestamp; // absolute Unix timestamp in ms, 0 = never expires
   struct entry *next;
 } entry;
 
@@ -56,32 +56,45 @@ static void remove_entry(entry **link) {
 }
 
 // Separate chaining
-void kv_set(const char *key, const char *value, set_cmd_argv set_argv) {
+char* kv_set(const char *key, const char *value, set_cmd_argv set_argv) {
+  char* toReturn = NULL;
   unsigned long idx = hash(key);
   pthread_mutex_lock(&lock);
 
   for (entry *e = buckets[idx]; e; e = e->next) {
-    if (strcmp(e->key, key) == 0) { // overwrite existing
-      char *copy = strdup(value);
-      if (copy) {
-        free(e->value);
-        e->value = copy;
-        e->expiry_ms = set_argv.expiry_ms_timestamp;
+    // overwrite existing
+    if (strcmp(e->key, key) == 0 && !set_argv.not_exists) {
+      long long expiry_timestamp = 0;
+      char *valueCopy = strdup(value);
+      if (valueCopy) {
+          if (set_argv.get) {
+              toReturn = e->value ? strdup(e->value) : NULL;
+          }
+          free(e->value);
+          e->value = valueCopy;
+          if (set_argv.keep_ttl) {
+              expiry_timestamp = set_argv.expiry_ms_timestamp;
+          }
+          e->expiry_ms_timestamp = expiry_timestamp;
       }
       pthread_mutex_unlock(&lock);
-      return;
+      return toReturn;
     }
   }
+
+  // if for whatever reason an existing key wasn't found, check the logic above
+  if(set_argv.exists) return toReturn;
 
   entry *e = malloc(sizeof(entry)); // new entry at the head of the chain
   if (e) {
     e->key = strdup(key);
     e->value = strdup(value);
-    e->expiry_ms = set_argv.expiry_ms_timestamp;
+    e->expiry_ms_timestamp = set_argv.expiry_ms_timestamp;
     e->next = buckets[idx];
     buckets[idx] = e;
   }
   pthread_mutex_unlock(&lock);
+  return toReturn;
 }
 
 void kv_remove(const char *key) {
@@ -107,7 +120,7 @@ char *kv_get(const char *key) {
   for (entry **link = &buckets[idx]; *link; link = &(*link)->next) {
     entry *e = *link;
     if (strcmp(e->key, key) == 0) {
-      if (check_expired(e->expiry_ms)) {
+      if (check_expired(e->expiry_ms_timestamp)) {
         remove_entry(link);
       } else {
         // malloc a copy and not use the pointer itself because of thread

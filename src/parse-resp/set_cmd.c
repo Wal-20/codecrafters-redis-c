@@ -32,9 +32,8 @@ long long parse_expiry_ms_timestamp(const char *ttl_format, const char *ttl) {
 
   // use ms internally so PX keeps its precision
   long long now_ms = kv_now_ms();
-  if (now_ms < 0) {
-    return -1;
-  }
+  if (now_ms < 0) return -1;
+
   return (
       is_ms ? now_ms + ttl_val :
       is_second ? now_ms + ttl_val * 1000 :
@@ -43,48 +42,77 @@ long long parse_expiry_ms_timestamp(const char *ttl_format, const char *ttl) {
 }
 
 set_cmd_argv parse_set_args(resp_request* req, char **args, int arg_count, int *flags) {
-  set_cmd_argv argv = {0}; // all args are 0 (not provided by default)
-  if (args == NULL || flags == NULL) return argv;
+  set_cmd_argv argv = {0};
+
+  if (args == NULL || flags == NULL || arg_count < 3) {
+      argv.error = "-ERR syntax error\r\n";
+      return argv;
+  }
+  *flags = OBJ_NO_FLAGS;
+
   for (int i = 2; i < arg_count; ++i) {
     char *arg = args[i];
-    if (arg == NULL)
-      continue;
+    if (arg == NULL) {
+      argv.error = "-ERR syntax error\r\n";
+      return argv;
+    }
 
     if (strcasecmp(arg, "NX") == 0) {
-      *flags |= OBJ_SET_NX;
-    } else if (strcasecmp(arg, "XX") == 0) {
-      *flags |= OBJ_SET_XX;
-    } else if (strcasecmp(arg, "EX") == 0) {
-      *flags |= OBJ_SET_EX;
-      argv.expiry_ms_timestamp = parse_expiry_ms_timestamp("EX", args[i + 1]);
-      if (i + 1 < arg_count) ++i;
-    } else if (strcasecmp(arg, "PX") == 0) {
-      *flags |= OBJ_SET_PX;
-      argv.expiry_ms_timestamp = parse_expiry_ms_timestamp("PX", args[i + 1]);
-      if (argv.expiry_ms_timestamp < 0) {
+      if (*flags & OBJ_SET_XX) {
         argv.error = "-ERR syntax error\r\n";
+        return argv;
       }
-      if (i + 1 < arg_count) ++i;
+      *flags |= OBJ_SET_NX;
+      argv.not_exists = 1;
+    } else if (strcasecmp(arg, "XX") == 0) {
+      if (*flags & OBJ_SET_NX) {
+        argv.error = "-ERR syntax error\r\n";
+        return argv;
+      }
+      *flags |= OBJ_SET_XX;
+      argv.exists = 1;
+
+    } else if (strcasecmp(arg, "EX") == 0 ||
+               strcasecmp(arg, "PX") == 0 ||
+               strcasecmp(arg, "EXAT") == 0 ||
+               strcasecmp(arg, "PXAT") == 0) {
+
+      if (*flags & (OBJ_SET_EX | OBJ_SET_PX | OBJ_SET_EXAT | OBJ_SET_PXAT | OBJ_SET_KEEPTTL)) {
+        argv.error = "-ERR syntax error\r\n";
+        return argv;
+      }
+      if (i + 1 >= arg_count || args[i + 1] == NULL) {
+        argv.error = "-ERR syntax error\r\n";
+        return argv;
+      }
+      *flags |= strcasecmp(arg, "EX") == 0 ? OBJ_SET_EX :
+                strcasecmp(arg, "PX") == 0 ? OBJ_SET_PX :
+                strcasecmp(arg, "EXAT") == 0 ? OBJ_SET_EXAT : OBJ_SET_PXAT;
+
+      argv.expiry_ms_timestamp = parse_expiry_ms_timestamp(arg, args[i + 1]);
+      if (argv.expiry_ms_timestamp < 0) {
+        argv.error = "-ERR invalid expire time in 'set' command\r\n";
+        return argv;
+      }
+      ++i;
     } else if (strcasecmp(arg, "KEEPTTL") == 0) {
+      if (*flags & (OBJ_SET_EX | OBJ_SET_PX | OBJ_SET_EXAT | OBJ_SET_PXAT | OBJ_SET_KEEPTTL)) {
+        argv.error = "-ERR syntax error\r\n";
+        return argv;
+      }
       *flags |= OBJ_SET_KEEPTTL;
       argv.keep_ttl = 1;
     } else if (strcasecmp(arg, "GET") == 0) {
+      if (*flags & OBJ_SET_GET) {
+        argv.error = "-ERR syntax error\r\n";
+        return argv;
+      }
       *flags |= OBJ_SET_GET;
       argv.get = 1;
-    } else if (strcasecmp(arg, "EXAT") == 0) {
-      *flags |= OBJ_SET_EXAT;
-      argv.expiry_ms_timestamp = parse_expiry_ms_timestamp("EXAT", args[i + 1]);
-      if (argv.expiry_ms_timestamp < 0) {
-        argv.error = "-ERR syntax error\r\n";
-      }
-      if (i + 1 < arg_count) ++i;
-    } else if (strcasecmp(arg, "PXAT") == 0) {
-      *flags |= OBJ_SET_PXAT;
-      argv.expiry_ms_timestamp = parse_expiry_ms_timestamp("PXAT", args[i + 1]);
-      if (argv.expiry_ms_timestamp < 0) {
-        argv.error = "-ERR syntax error\r\n";
-      }
-      if (i + 1 < arg_count) ++i;
+
+    } else {
+      argv.error = "-ERR syntax error\r\n";
+      return argv;
     }
   }
   return argv;
